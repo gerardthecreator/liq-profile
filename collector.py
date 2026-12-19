@@ -1,37 +1,25 @@
 import asyncio
 import json
 import os
-import socket
 import time
 import aiohttp
 from aiohttp import web
 import websockets
 
-# Construcción segura de URLs
-_fb_host = "liq-btcusdt-default-rtdb" + ".firebaseio.com"
-FIREBASE_URL = os.getenv("FIREBASE_URL", f"https://{_fb_host}").rstrip("/")
-FIREBASE_SECRET = os.getenv(
-    "FIREBASE_SECRET",
-    "KXrrn8EoLXb4sjVQeA8LpIQ0M9vkjcsz0FtB4BhA",
-)
-
-SYMBOL = "btcusdt"
-WS_ENDPOINTS = [
-    f"wss://https://binance.com{SYMBOL}@forceOrder",
-    f"wss://https://binance.com{SYMBOL}@forceOrder",
-    f"wss://https://binance.com{SYMBOL}@forceOrder",
-]
+FIREBASE_URL = "https://firebaseio.com"
+FIREBASE_SECRET = "KXrrn8EoLXb4sjVQeA8LpIQ0M9vkjcsz0FtB4BhA"
+BINANCE_WS = "wss://https://binance.com"
 RETENTION_SECONDS = 26 * 3600
 
 buffer = {}
 dirty_minutes = set()
 
 stats = {
+    "version": "v5-clean",
     "status": "INICIANDO",
     "ws_connected": False,
-    "active_endpoint": "-",
     "total_captured": 0,
-    "last_liq_time": "Ninguna aún",
+    "last_liq_time": "Ninguna aun",
     "last_liq_detail": "-",
     "started_at": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
 }
@@ -42,21 +30,11 @@ def get_minute_ts(ts_sec: float) -> str:
 
 
 async def binance_listener():
-    idx = 0
     while True:
-        ws_url = WS_ENDPOINTS[idx % len(WS_ENDPOINTS)]
-        idx += 1
         try:
-            async with websockets.connect(
-                ws_url,
-                family=socket.AF_INET,
-                ping_interval=20,
-                ping_timeout=20,
-            ) as ws:
+            async with websockets.connect(BINANCE_WS) as ws:
                 stats["ws_connected"] = True
-                stats["active_endpoint"] = ws_url
                 stats["status"] = "ACTIVO - ESCUCHANDO BINANCE"
-                print(f"[WS] Conectado a {ws_url}")
 
                 async for raw_msg in ws:
                     msg = json.loads(raw_msg)
@@ -100,9 +78,8 @@ async def binance_listener():
 
         except Exception as e:
             stats["ws_connected"] = False
-            stats["status"] = f"RECONECTANDO [{ws_url}] -> {type(e).__name__}: {e}"
-            print(f"[WS] Error en {ws_url}: {e}")
-            await asyncio.sleep(2)
+            stats["status"] = f"ERROR: {type(e).__name__}: {e}"
+            await asyncio.sleep(3)
 
 
 async def firebase_flusher(session: aiohttp.ClientSession):
@@ -128,10 +105,8 @@ async def firebase_flusher(session: aiohttp.ClientSession):
                             buffer.pop(min_key, None)
                     else:
                         dirty_minutes.add(min_key)
-                        print(f"[FIREBASE] Error HTTP {resp.status} al subir minuto {min_key}")
-            except Exception as e:
+            except Exception:
                 dirty_minutes.add(min_key)
-                print(f"[FIREBASE] Fallo de red: {e}")
 
 
 async def cleanup_old_data(session: aiohttp.ClientSession):
@@ -148,16 +123,13 @@ async def cleanup_old_data(session: aiohttp.ClientSession):
                 if not isinstance(keys_data, dict):
                     continue
 
-                deleted = 0
                 for k in keys_data.keys():
                     if k.isdigit() and int(k) < cutoff:
                         del_url = f"{FIREBASE_URL}/liq_1m/{k}.json?auth={FIREBASE_SECRET}"
                         async with session.delete(del_url, timeout=10):
-                            deleted += 1
-                if deleted > 0:
-                    print(f"[CLEANUP] Eliminados {deleted} minutos antiguos (>26h)")
-        except Exception as e:
-            print(f"[CLEANUP] Error limpiando historial: {e}")
+                            pass
+        except Exception:
+            pass
 
 
 async def handle_health(request):
@@ -178,10 +150,8 @@ async def main():
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    print(f"[WEB] Servidor activo en puerto {port}")
 
-    connector = aiohttp.TCPConnector(family=socket.AF_INET)
-    async with aiohttp.ClientSession(connector=connector) as session:
+    async with aiohttp.ClientSession() as session:
         await asyncio.gather(
             binance_listener(),
             firebase_flusher(session),
