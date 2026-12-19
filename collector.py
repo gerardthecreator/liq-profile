@@ -6,7 +6,7 @@ import aiohttp
 from aiohttp import web
 import websockets
 
-# Configuración de Firebase
+# Configuración exacta de Firebase
 FIREBASE_URL = os.getenv(
     "FIREBASE_URL",
     "https://firebaseio.com",
@@ -112,10 +112,8 @@ async def firebase_flusher(session: aiohttp.ClientSession):
 
             url = f"{FIREBASE_URL}/liq_1m/{min_key}.json?auth={FIREBASE_SECRET}"
             try:
-                # PUT reemplaza el minuto completo con la suma acumulada en RAM
                 async with session.put(url, json=payload, timeout=10) as resp:
                     if resp.status == 200:
-                        # Si el minuto ya cerró (no es el actual), lo sacamos de RAM
                         if min_key != current_min:
                             buffer.pop(min_key, None)
                     else:
