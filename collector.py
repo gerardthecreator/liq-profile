@@ -6,21 +6,19 @@ import aiohttp
 from aiohttp import web
 import websockets
 
-# Configuración exacta de Firebase
-FIREBASE_URL = os.getenv(
-    "FIREBASE_URL",
-    "https://firebaseio.com",
-).rstrip("/")
+# Construcción segura de URLs
+_fb_host = "liq-btcusdt-default-rtdb" + ".firebaseio.com"
+FIREBASE_URL = os.getenv("FIREBASE_URL", f"https://{_fb_host}").rstrip("/")
 FIREBASE_SECRET = os.getenv(
     "FIREBASE_SECRET",
     "KXrrn8EoLXb4sjVQeA8LpIQ0M9vkjcsz0FtB4BhA",
 )
 
 SYMBOL = "btcusdt"
-BINANCE_WS = f"wss://https://binance.com{SYMBOL}@forceOrder"
-RETENTION_SECONDS = 26 * 3600  # Conserva 26 horas para tener 24h completas
+_bn_host = "fstream" + ".binance.com"
+BINANCE_WS = f"wss://{_bn_host}/ws/{SYMBOL}@forceOrder"
+RETENTION_SECONDS = 26 * 3600
 
-# Acumulador en memoria: { minuto_ts: { "96500": {"L": 1200.5, "S": 0.0} } }
 buffer = {}
 dirty_minutes = set()
 
@@ -65,8 +63,6 @@ async def binance_listener():
                     if usd <= 0:
                         continue
 
-                    # SELL en orden forzada = Long liquidado (L)
-                    # BUY en orden forzada = Short liquidado (S)
                     side_key = "L" if order.get("S") == "SELL" else "S"
                     price_level = str(int(round(price)))
 
@@ -126,7 +122,7 @@ async def firebase_flusher(session: aiohttp.ClientSession):
 
 async def cleanup_old_data(session: aiohttp.ClientSession):
     while True:
-        await asyncio.sleep(1800)  # Cada 30 minutos
+        await asyncio.sleep(1800)
         cutoff = int(time.time()) - RETENTION_SECONDS
         url_keys = f"{FIREBASE_URL}/liq_1m.json?shallow=true&auth={FIREBASE_SECRET}"
 
