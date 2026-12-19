@@ -6,18 +6,23 @@ import aiohttp
 from aiohttp import web
 import websockets
 
-FIREBASE_URL = "https://firebaseio.com"
-FIREBASE_SECRET = "KXrrn8EoLXb4sjVQeA8LpIQ0M9vkjcsz0FtB4BhA"
-BINANCE_WS = "wss://https://binance.com"
+FIREBASE_URL = os.getenv("FIREBASE_URL", "").strip().rstrip("/")
+FIREBASE_SECRET = os.getenv(
+    "FIREBASE_SECRET",
+    "KXrrn8EoLXb4sjVQeA8LpIQ0M9vkjcsz0FtB4BhA",
+).strip()
+BINANCE_WS = os.getenv("BINANCE_WS", "").strip()
 RETENTION_SECONDS = 26 * 3600
 
 buffer = {}
 dirty_minutes = set()
 
 stats = {
-    "version": "v5-clean",
+    "version": "v6-env",
     "status": "INICIANDO",
     "ws_connected": False,
+    "configured_ws": BINANCE_WS if BINANCE_WS else "FALTA VARIABLE BINANCE_WS",
+    "configured_fb": FIREBASE_URL if FIREBASE_URL else "FALTA VARIABLE FIREBASE_URL",
     "total_captured": 0,
     "last_liq_time": "Ninguna aun",
     "last_liq_detail": "-",
@@ -31,6 +36,11 @@ def get_minute_ts(ts_sec: float) -> str:
 
 async def binance_listener():
     while True:
+        if not BINANCE_WS:
+            stats["status"] = "ESPERANDO VARIABLE BINANCE_WS EN RENDER"
+            await asyncio.sleep(5)
+            continue
+
         try:
             async with websockets.connect(BINANCE_WS) as ws:
                 stats["ws_connected"] = True
@@ -78,14 +88,14 @@ async def binance_listener():
 
         except Exception as e:
             stats["ws_connected"] = False
-            stats["status"] = f"ERROR: {type(e).__name__}: {e}"
+            stats["status"] = f"ERROR WS: {type(e).__name__}: {e}"
             await asyncio.sleep(3)
 
 
 async def firebase_flusher(session: aiohttp.ClientSession):
     while True:
         await asyncio.sleep(3)
-        if not dirty_minutes:
+        if not dirty_minutes or not FIREBASE_URL:
             continue
 
         to_send = list(dirty_minutes)
@@ -105,13 +115,18 @@ async def firebase_flusher(session: aiohttp.ClientSession):
                             buffer.pop(min_key, None)
                     else:
                         dirty_minutes.add(min_key)
-            except Exception:
+                        stats["status"] = f"ERROR FIREBASE HTTP {resp.status}"
+            except Exception as e:
                 dirty_minutes.add(min_key)
+                stats["status"] = f"ERROR RED FIREBASE: {e}"
 
 
 async def cleanup_old_data(session: aiohttp.ClientSession):
     while True:
         await asyncio.sleep(1800)
+        if not FIREBASE_URL:
+            continue
+
         cutoff = int(time.time()) - RETENTION_SECONDS
         url_keys = f"{FIREBASE_URL}/liq_1m.json?shallow=true&auth={FIREBASE_SECRET}"
 
