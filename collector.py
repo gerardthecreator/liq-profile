@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import socket
 import time
 import aiohttp
 from aiohttp import web
@@ -15,8 +16,11 @@ FIREBASE_SECRET = os.getenv(
 )
 
 SYMBOL = "btcusdt"
-_bn_host = "fstream" + ".binance.com"
-BINANCE_WS = f"wss://{_bn_host}/ws/{SYMBOL}@forceOrder"
+WS_ENDPOINTS = [
+    f"wss://https://binance.com{SYMBOL}@forceOrder",
+    f"wss://https://binance.com{SYMBOL}@forceOrder",
+    f"wss://https://binance.com{SYMBOL}@forceOrder",
+]
 RETENTION_SECONDS = 26 * 3600
 
 buffer = {}
@@ -25,6 +29,7 @@ dirty_minutes = set()
 stats = {
     "status": "INICIANDO",
     "ws_connected": False,
+    "active_endpoint": "-",
     "total_captured": 0,
     "last_liq_time": "Ninguna aún",
     "last_liq_detail": "-",
@@ -37,12 +42,21 @@ def get_minute_ts(ts_sec: float) -> str:
 
 
 async def binance_listener():
+    idx = 0
     while True:
+        ws_url = WS_ENDPOINTS[idx % len(WS_ENDPOINTS)]
+        idx += 1
         try:
-            async with websockets.connect(BINANCE_WS, ping_interval=20, ping_timeout=20) as ws:
+            async with websockets.connect(
+                ws_url,
+                family=socket.AF_INET,
+                ping_interval=20,
+                ping_timeout=20,
+            ) as ws:
                 stats["ws_connected"] = True
+                stats["active_endpoint"] = ws_url
                 stats["status"] = "ACTIVO - ESCUCHANDO BINANCE"
-                print("[WS] Conectado a Binance Futures forceOrder")
+                print(f"[WS] Conectado a {ws_url}")
 
                 async for raw_msg in ws:
                     msg = json.loads(raw_msg)
@@ -86,8 +100,8 @@ async def binance_listener():
 
         except Exception as e:
             stats["ws_connected"] = False
-            stats["status"] = f"RECONECTANDO ({e})"
-            print(f"[WS] Error: {e}. Reintentando en 2s...")
+            stats["status"] = f"RECONECTANDO [{ws_url}] -> {type(e).__name__}: {e}"
+            print(f"[WS] Error en {ws_url}: {e}")
             await asyncio.sleep(2)
 
 
@@ -166,7 +180,8 @@ async def main():
     await site.start()
     print(f"[WEB] Servidor activo en puerto {port}")
 
-    async with aiohttp.ClientSession() as session:
+    connector = aiohttp.TCPConnector(family=socket.AF_INET)
+    async with aiohttp.ClientSession(connector=connector) as session:
         await asyncio.gather(
             binance_listener(),
             firebase_flusher(session),
